@@ -1,0 +1,88 @@
+# =====================================================================
+# docker-compose.yml
+# ---------------------------------------------------------------------
+# This file defines all the "infrastructure" our pipeline needs to run:
+#
+#   1. zookeeper  - Required by Kafka to manage broker coordination.
+#                    (Kafka can't run without it in this setup.)
+#   2. kafka      - The message broker. Our producer sends messages
+#                    here, and our consumer reads them from here.
+#   3. postgres   - The database where the consumer stores processed
+#                    stock data, and where our API reads from.
+#
+# Running `docker compose up -d` from this folder will start all
+# three services in the background.
+# =====================================================================
+
+services:
+
+  # -------------------------------------------------------------
+  # Zookeeper
+  # -------------------------------------------------------------
+  # Kafka (in this version) relies on Zookeeper to keep track of
+  # broker metadata, topic configuration, etc. We don't interact
+  # with it directly - it just needs to be running alongside Kafka.
+  # -------------------------------------------------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  # -------------------------------------------------------------
+  # Kafka
+  # -------------------------------------------------------------
+  # This is the message broker our producer and consumer talk to.
+  #
+  # KAFKA_ADVERTISED_LISTENERS tells clients (our Python scripts)
+  # how to reach Kafka. Since our Python code runs on the host
+  # machine (not inside Docker), we advertise "localhost:9092".
+  # -------------------------------------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  # -------------------------------------------------------------
+  # PostgreSQL
+  # -------------------------------------------------------------
+  # This is where the consumer writes processed stock data, and
+  # where our Flask API reads from.
+  #
+  # The credentials below are for LOCAL DEVELOPMENT ONLY. In a
+  # real production project, these would come from environment
+  # variables or a secrets manager - never hardcoded like this.
+  # -------------------------------------------------------------
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    environment:
+      POSTGRES_USER: stockuser
+      POSTGRES_PASSWORD: stockpass
+      POSTGRES_DB: stock_pipeline
+    ports:
+      - "5432:5432"
+    volumes:
+      # Persists database data even if the container is removed.
+      - postgres_data:/var/lib/postgresql/data
+      # Automatically runs schema.sql the first time the container
+      # starts, so our table is created without manual steps.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+
+# ---------------------------------------------------------------------
+# Named volume for Postgres data persistence.
+# ---------------------------------------------------------------------
+volumes:
+  postgres_data:
